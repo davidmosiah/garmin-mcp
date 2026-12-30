@@ -1,3 +1,4 @@
+import { configuredDomain } from "./config.js";
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -75,7 +76,7 @@ export async function buildConnectionStatus(options: ConnectionStatusOptions = {
   const nowSeconds = Math.floor((options.nowMs ?? Date.now()) / 1000);
   const tokenPath = value("GARMIN_TOKEN_PATH") ?? join(homeDir, GARMIN_DEFAULT_TOKEN_RELATIVE_PATH);
   const cachePath = value("GARMIN_CACHE_PATH") ?? join(homeDir, ".garmin-mcp", "cache.sqlite");
-  const token = await inspectToken(tokenPath, nowSeconds);
+  const token = await inspectToken(tokenPath, nowSeconds, configuredDomain(env, sources.local.values.GARMIN_DOMAIN));
   const nodeSupported = Number(process.versions.node.split(".")[0] ?? 0) >= 20;
   const tokenUsable = token.exists && token.readable && token.secure_permissions !== false && (token.has_di_token || token.has_refresh_token);
   const ready = Boolean(tokenUsable);
@@ -110,12 +111,15 @@ function parsePrivacyMode(value: string | undefined): PrivacyMode {
   return "structured";
 }
 
-async function inspectToken(path: string, nowSeconds: number): Promise<ConnectionStatus["token"]> {
+async function inspectToken(path: string, nowSeconds: number, domain: string): Promise<ConnectionStatus["token"]> {
   try {
     const [stat, text] = await Promise.all([fs.stat(path), fs.readFile(path, "utf8")]);
     const permissions = (stat.mode & 0o777).toString(8).padStart(3, "0");
     const securePermissions = process.platform === "win32" ? true : (stat.mode & 0o077) === 0;
     const token = JSON.parse(text) as Partial<GarminTokenSet>;
+    if (token.domain !== domain) {
+      return { path, exists: true, readable: false, error: "Saved region missing or different. Check GARMIN_DOMAIN and run garmin-mcp-server auth again." };
+    }
     const expiresAt = typeof token.di_token === "string" ? jwtExp(token.di_token) : undefined;
     return {
       path,
@@ -133,7 +137,7 @@ async function inspectToken(path: string, nowSeconds: number): Promise<Connectio
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return { path, exists: false, readable: false };
-    return { path, exists: true, readable: false, error: (error as Error).message };
+    return { path, exists: true, readable: false, error: "Unable to read local Garmin token file." };
   }
 }
 
@@ -201,7 +205,7 @@ function buildNextSteps(input: { token: ConnectionStatus["token"]; nodeSupported
   const steps: string[] = [];
   if (!input.nodeSupported) steps.push("Install Node.js 20 or newer.");
   if (!input.token.exists) steps.push("Run `garmin-mcp-server auth` and log in to Garmin locally (no Python needed). Tokens are saved under ~/.garmin-mcp with 0600 permissions.");
-  else if (!input.token.readable) steps.push(`Fix token file readability at ${input.token.path}.`);
+  else if (!input.token.readable) steps.push(input.token.error ?? "Check local token file permissions.");
   else if (input.token.secure_permissions === false) steps.push(`Restrict token file permissions with: chmod 600 ${input.token.path}`);
   else if (!input.token.has_di_token) steps.push("Token file exists but does not contain a DI token. Run `garmin-mcp-server auth` again.");
   if (steps.length === 0) steps.push("Ready. Add this MCP server to your agent and start with garmin_daily_summary.");

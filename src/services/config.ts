@@ -16,7 +16,7 @@ export function getConfig(): GarminConfig {
   const cachePath = value("GARMIN_CACHE_PATH") ?? join(homedir(), ".garmin-mcp", GARMIN_CACHE_FILENAME);
   const privacyMode = parsePrivacyMode(value("GARMIN_PRIVACY_MODE"));
   const cacheEnabled = parseBool(value("GARMIN_CACHE"), false);
-  const domain = parseDomain(value("GARMIN_DOMAIN"));
+  const domain = configuredDomain(process.env, sources.local.values.GARMIN_DOMAIN);
 
   return {
     tokenPath,
@@ -37,6 +37,22 @@ function parseBool(value: string | undefined, fallback: boolean): boolean {
   return ["1", "true", "yes", "on", "sqlite"].includes(value.toLowerCase());
 }
 
-function parseDomain(value: string | undefined): "garmin.com" | "garmin.cn" {
-  return value === "garmin.cn" || value === "cn" ? "garmin.cn" : "garmin.com";
+export function configuredDomain(env: NodeJS.ProcessEnv, local?: string): GarminConfig["domain"] {
+  const choice = env.GARMIN_DOMAIN?.trim() || undefined;
+  const alias = env.GARMIN_IS_CN?.trim().toLowerCase() || undefined;
+  if (alias && alias !== "true" && alias !== "false") throw new Error("GARMIN_IS_CN must be true or false.");
+  const fromAlias = alias ? (alias === "true" ? "garmin.cn" : "garmin.com") : undefined;
+  const requested = choice ?? fromAlias ?? local ?? "garmin.com";
+  const domain = requested === "cn" ? "garmin.cn" : requested;
+  if (domain !== "garmin.cn" && domain !== "garmin.com") {
+    throw new Error("Set GARMIN_DOMAIN to garmin.com, garmin.cn or cn.");
+  }
+  if (fromAlias && choice && domain !== fromAlias) throw new Error("Conflicting Garmin region settings.");
+  return domain;
+}
+
+export function requireTokenRegion(tokens: { domain?: unknown }, domain: GarminConfig["domain"]): void {
+  if ((domain !== "garmin.com" && domain !== "garmin.cn") || tokens.domain !== domain) {
+    throw new Error("The saved Garmin region is unknown or different. Check GARMIN_DOMAIN and run garmin-mcp-server auth again.");
+  }
 }

@@ -21,4 +21,4 @@ body:
     id: version
     attributes:
       label: Version
-      placeholder: 0.1.0
+      placeholder: 0.8.0

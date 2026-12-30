@@ -1,3 +1,9 @@
+## Unreleased
+
+- Fix the three mobile sign-in paths reported in [#29](https://github.com/davidmosiah/garmin-mcp/issues/29). A 404 reports an incorrect endpoint separately from throttling.
+- Bind saved sessions and refreshes to the selected Garmin region. An unmarked or mismatched session needs a fresh login. Thanks to @dan629xy for highlighting region-specific refresh and web headers in [#26](https://github.com/davidmosiah/garmin-mcp/pull/26). See the [migration instructions](docs/auth.md).
+- Keep authenticated responses out of the persistent cache and mask credentials in diagnostics.
+
 ## 0.8.0 - 2026-11-02
 
 ### Security and compatibility

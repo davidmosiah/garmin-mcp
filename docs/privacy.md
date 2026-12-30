@@ -6,15 +6,15 @@ Garmin health data is sensitive. Garmin MCP is local-first and read-only by desi
 
 - Tokens: `~/.garmin-mcp/garmin_tokens.json`
 - Config: `~/.garmin-mcp/config.json`
-- Optional cache: `~/.garmin-mcp/cache.sqlite`
+- Authenticated response caching: disabled since 0.8.0 (`GARMIN_CACHE` has no effect; delete any legacy `~/.garmin-mcp/cache.sqlite` file manually if upgrading from pre-0.8.0)
 
 Token/config files are written with user-only permissions on Unix-like systems.
 
 ## Privacy modes
 
 - `summary`: minimized identifiers and profile/GPS details.
-- `structured`: normalized data suitable for agents.
-- `raw`: full supported Garmin Connect payloads. Use only by explicit request.
+- `structured` (default): normalized data suitable for agents with secrets and GPS/route coordinates stripped recursively.
+- `raw`: full supported Garmin Connect payloads. Agent per-call escalation requires `explicit_user_intent=true`.
 
 ## What not to paste into chat
 

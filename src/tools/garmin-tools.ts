@@ -60,6 +60,7 @@ import { GarminClient } from "../services/garmin-client.js";
 const DateReadInputSchema = z.object({
   date: z.string().default("today").describe("Date as yyyy-MM-dd or today."),
   privacy_mode: SimpleReadInputSchema.shape.privacy_mode,
+  explicit_user_intent: SimpleReadInputSchema.shape.explicit_user_intent,
   response_format: ResponseFormatSchema
 }).strict();
 
@@ -67,6 +68,7 @@ const WeightRangeInputSchema = z.object({
   start_date: z.string().default("today").describe("Start date as yyyy-MM-dd or today."),
   end_date: z.string().default("today").describe("End date as yyyy-MM-dd or today."),
   privacy_mode: SimpleReadInputSchema.shape.privacy_mode,
+  explicit_user_intent: SimpleReadInputSchema.shape.explicit_user_intent,
   response_format: ResponseFormatSchema
 }).strict();
 
@@ -76,14 +78,24 @@ function client(): GarminClient {
   return new GarminClient(getConfig());
 }
 
-/** Civil date only — rejects path/query injection into Garmin endpoint URLs. */
+/** Civil date only — rejects path/query injection and impossible calendar dates before contacting Garmin. */
 function dateValue(value: string): string {
-  if (value === "today") return new Date().toISOString().slice(0, 10);
-  const civil = value.slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(civil)) {
+  const trimmed = value.trim();
+  if (trimmed === "today") return new Date().toISOString().slice(0, 10);
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})(?:$|[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$)/);
+  if (!match) {
     throw new Error(`Invalid date: ${value}. Use yyyy-MM-dd or today.`);
   }
+  const civil = match[1];
+  const parsed = new Date(`${civil}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== civil) {
+    throw new Error(`Invalid date: ${value}. Use a real calendar date (yyyy-MM-dd) or today.`);
+  }
   return civil;
+}
+
+function safePathId(id: string | number): string {
+  return encodeURIComponent(String(id));
 }
 
 async function displayName(client: GarminClient): Promise<string> {
@@ -544,8 +556,8 @@ export function registerGarminTools(server: McpServer): void {
   });
 
   registerCollectionTool(server, "garmin_list_activities", "Garmin Activities", "List recent Garmin activities. Supports pagination, optional date filters and privacy modes.");
-  registerGetByIdTool(server, "garmin_get_activity", "Garmin Activity", (id) => `/activity-service/activity/${id}`, "Get a Garmin activity summary by activity id.");
-  registerGetByIdTool(server, "garmin_get_activity_details", "Garmin Activity Details", (id) => `/activity-service/activity/${id}/details`, "Get detailed Garmin activity samples when available.");
+  registerGetByIdTool(server, "garmin_get_activity", "Garmin Activity", (id) => `/activity-service/activity/${safePathId(id)}`, "Get a Garmin activity summary by activity id.");
+  registerGetByIdTool(server, "garmin_get_activity_details", "Garmin Activity Details", (id) => `/activity-service/activity/${safePathId(id)}/details`, "Get detailed Garmin activity samples when available.");
   server.registerTool("garmin_activity_series", {
     title: "Garmin Activity Series",
     description:
@@ -559,8 +571,9 @@ export function registerGarminTools(server: McpServer): void {
   }, async ({ id, metric, resolution_seconds, max_points, reference_max_hr, response_format }) => {
     try {
       const garmin = new GarminClient(getConfig());
-      const detailsEndpoint = `/activity-service/activity/${id}/details`;
-      const summaryEndpoint = `/activity-service/activity/${id}`;
+      const encodedId = safePathId(id);
+      const detailsEndpoint = `/activity-service/activity/${encodedId}/details`;
+      const summaryEndpoint = `/activity-service/activity/${encodedId}`;
       // Details intentionally unfiltered by privacy mode: summary mode strips the
       // sample arrays this tool exists to compress, and the shaping never emits GPS.
       // Summary is only used for nominal duration / recorded max HR / start clock —
@@ -603,9 +616,9 @@ export function registerGarminTools(server: McpServer): void {
     }
   });
 
-  registerGetByIdTool(server, "garmin_get_activity_splits", "Garmin Activity Splits", (id) => `/activity-service/activity/${id}/splits`, "Get Garmin activity splits/laps by activity id.");
-  registerGetByIdTool(server, "garmin_get_activity_weather", "Garmin Activity Weather", (id) => `/activity-service/activity/${id}/weather`, "Get Garmin activity weather by activity id when available.");
-  registerGetByIdTool(server, "garmin_get_activity_hr_zones", "Garmin Activity Heart-Rate Zones", (id) => `/activity-service/activity/${id}/hrTimeInZones`, "Get Garmin activity heart-rate zone time by activity id when available.");
+  registerGetByIdTool(server, "garmin_get_activity_splits", "Garmin Activity Splits", (id) => `/activity-service/activity/${safePathId(id)}/splits`, "Get Garmin activity splits/laps by activity id.");
+  registerGetByIdTool(server, "garmin_get_activity_weather", "Garmin Activity Weather", (id) => `/activity-service/activity/${safePathId(id)}/weather`, "Get Garmin activity weather by activity id when available.");
+  registerGetByIdTool(server, "garmin_get_activity_hr_zones", "Garmin Activity Heart-Rate Zones", (id) => `/activity-service/activity/${safePathId(id)}/hrTimeInZones`, "Get Garmin activity heart-rate zone time by activity id when available.");
 
   server.registerTool("garmin_connection_status", {
     title: "Garmin Connection Status",

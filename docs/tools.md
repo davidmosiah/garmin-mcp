@@ -12,12 +12,16 @@ Full reference for the [Garmin MCP](https://github.com/davidmosiah/garmin-mcp) s
 - `garmin_data_inventory` — inventory supported data domains, scopes, privacy modes and recommended first calls without calling Garmin APIs
 - `garmin_daily_summary` — daily readiness, sleep, load, action candidates
 - `garmin_weekly_summary` — scorecard, bottlenecks, next-week plan
+- `garmin_wellness_context` — normalized readiness, sleep score, Body Battery and training-load handoff (`delx-wellness-context/v1`)
+- `garmin_quickstart`, `garmin_demo` — interactive setup walkthrough and synthetic contract-shaped sample payloads
 
 `timezone` on those summaries (and `garmin_wellness_context`) is an IANA name such as `America/New_York`. It selects the Garmin civil date sent to Connect, not just the display window. After UTC midnight, a US Eastern evening is still the previous local day — pass the user's zone or the tool queries a Garmin day whose night has not been slept yet. When sleep/HRV fields are omitted, `data_quality.availability` is `empty` or `failed` and `missing_or_failed` is true; omitted scorecard keys are not a recorded zero-sleep night. Invalid zone names fall back to UTC.
 
-**Auth & diagnostics**
+**Auth, shared profile & diagnostics**
 
-- `garmin_capabilities`, `garmin_agent_manifest`, `garmin_auth_instructions`, `garmin_privacy_audit`
+- `garmin_capabilities`, `garmin_agent_manifest`, `garmin_auth_instructions`, `garmin_privacy_audit`, `garmin_cache_status`
+- `garmin_profile_get`, `garmin_profile_update` (requires `explicit_user_intent=true`), `garmin_onboarding` — shared Delx Wellness profile (`~/.delx-wellness/profile.json`, non-secret context only)
+- `garmin_disconnect_local` — delete local Garmin token file (requires `explicit_user_intent=true`)
 
 Auth troubleshooting lives in [docs/auth.md](auth.md). If login returns HTTP
 429, Cloudflare, or a missing `responseStatus.type`, stop retrying and follow
@@ -39,7 +43,8 @@ the backoff guidance there.
 
 **Activities**
 
-- `garmin_list_activities`, `garmin_get_activity_details`
+- `garmin_list_activities`, `garmin_get_activity`, `garmin_get_activity_details`
+- `garmin_get_activity_splits`, `garmin_get_activity_weather`, `garmin_get_activity_hr_zones`
 - `garmin_activity_series` — bounded time-series for one metric of one activity
 
 ### `garmin_activity_series` — agent-safe time-series
@@ -87,7 +92,8 @@ regression fixture lives in `scripts/synthetic-series-fixture.mjs`.
 
 ## Resources
 
-- `garmin://capabilities`, `garmin://agent-manifest`
+- `garmin://agent-manifest`, `garmin://capabilities`, `garmin://inventory`
+- `garmin://profile`, `garmin://latest/activity`
 - `garmin://summary/daily`, `garmin://summary/weekly`
 
 ## Data availability
@@ -113,10 +119,13 @@ This package reads processed Garmin Connect data via the unofficial personal-tok
 
 ```bash
 GARMIN_TOKEN_PATH=~/.garmin-mcp/garmin_tokens.json
-GARMIN_PRIVACY_MODE=summary                  # summary | structured | raw
-GARMIN_CACHE=sqlite                          # optional read-through cache
-GARMIN_CACHE_PATH=~/.garmin-mcp/cache.sqlite
+GARMIN_PRIVACY_MODE=structured               # summary | structured (default) | raw
 GARMIN_DOMAIN=garmin.com                     # or garmin.cn for China accounts
+GARMIN_NO_RETRY=false                        # set true to disable transient HTTP retries
+GARMIN_HTTP_TIMEOUT_MS=30000                 # per-request network timeout in ms
+# Legacy compatibility (no effect since 0.8.0 — authenticated responses are never cached):
+# GARMIN_CACHE=sqlite
+# GARMIN_CACHE_PATH=~/.garmin-mcp/cache.sqlite
 ```
 
 ## Hermes / remote setup
@@ -174,4 +183,4 @@ npx @modelcontextprotocol/inspector node dist/index.js
 - GitHub: <https://github.com/davidmosiah/garmin-mcp>
 - Delx Wellness registry: <https://github.com/davidmosiah/delx-wellness>
 - Connector quality standard: <https://github.com/davidmosiah/delx-wellness/blob/main/docs/connector-quality-standard.md>
-- Garmin Health API program (official, partner-licensed): <https://developer.garmin.com/gc-developer-program/health-api/>
+- Garmin Health API program (official, partner-licensed): <https://developer.garmin.com/gc-developer-program/overview/>

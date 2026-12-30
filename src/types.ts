@@ -2,6 +2,8 @@ export type ResponseFormat = "markdown" | "json";
 export type PrivacyMode = "summary" | "structured" | "raw";
 
 export interface GarminTokenSet {
+  /** Region asserted by the login that produced this credential set. */
+  domain?: GarminConfig["domain"];
   di_token?: string;
   di_refresh_token?: string;
   di_client_id?: string;

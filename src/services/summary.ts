@@ -281,14 +281,34 @@ export async function buildDailySummary(client: SummaryClient, options: SummaryO
   };
 }
 
+const WEEKLY_DAY_CONCURRENCY = 2;
+
+async function mapWithConcurrency<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const runners = Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      results[currentIndex] = await worker(items[currentIndex]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 export async function buildWeeklySummary(client: SummaryClient, options: SummaryOptions) {
   const days = Math.max(options.days, 7);
   const compareDays = options.compare_days ?? 7;
   const timezone = resolveIanaTimeZone(options.timezone);
-  const currentBundles = await Promise.all(Array.from({ length: days }, (_, index) => dailyBundle(client, dateString(index, timezone))));
+  const currentDates = Array.from({ length: days }, (_, index) => dateString(index, timezone));
+  const currentBundles = await mapWithConcurrency(currentDates, WEEKLY_DAY_CONCURRENCY, (day) => dailyBundle(client, day));
   const current = currentBundles.map(dailyStats).reverse();
-  const previous = compareDays > 0
-    ? (await Promise.all(Array.from({ length: compareDays }, (_, index) => dailyBundle(client, dateString(days + index, timezone))))).map(dailyStats).reverse()
+  const previousDates = compareDays > 0
+    ? Array.from({ length: compareDays }, (_, index) => dateString(days + index, timezone))
+    : [];
+  const previous = previousDates.length > 0
+    ? (await mapWithConcurrency(previousDates, WEEKLY_DAY_CONCURRENCY, (day) => dailyBundle(client, day))).map(dailyStats).reverse()
     : [];
   const currentStats = aggregateStats(current);
   const previousStats = previous.length ? aggregateStats(previous) : undefined;
@@ -397,12 +417,12 @@ function primarySignal(readiness: string): string {
 
 function classifyWeeklyLoad(stats: ReturnType<typeof aggregateStats>): string {
   const active = stats.avg_active_minutes ?? 0;
-  const sleep = stats.avg_sleep_hours ?? 0;
+  const sleep = stats.avg_sleep_hours;
   const stress = stats.avg_stress ?? 0;
-  if (active >= 90 && sleep < 6.5) return "high_load_low_sleep";
-  if (stress >= 45 && sleep < 6.5) return "stress_sleep_bottleneck";
+  if (active >= 90 && sleep !== undefined && sleep < 6.5) return "high_load_low_sleep";
+  if (stress >= 45 && sleep !== undefined && sleep < 6.5) return "stress_sleep_bottleneck";
   if (active >= 90) return "high_load";
-  if (sleep < 6.5) return "sleep_limited";
+  if (sleep !== undefined && sleep < 6.5) return "sleep_limited";
   if (active >= 35) return "moderate";
   return "light";
 }
@@ -412,7 +432,11 @@ function inferBottlenecks(current: ReturnType<typeof aggregateStats>, previous?:
   const activeDelta = percentDelta(current.avg_active_minutes, previous?.avg_active_minutes);
   const sleepDelta = percentDelta(current.avg_sleep_hours, previous?.avg_sleep_hours);
   const stressDelta = percentDelta(current.avg_stress, previous?.avg_stress);
-  if ((current.avg_sleep_hours ?? 0) < 6.5) bottlenecks.push("Average sleep is below 6.5h; recovery may be the limiting factor.");
+  if (current.avg_sleep_hours !== undefined && current.avg_sleep_hours < 6.5) {
+    bottlenecks.push("Average sleep is below 6.5h; recovery may be the limiting factor.");
+  } else if (current.days_with_sleep === 0) {
+    bottlenecks.push("Sleep data is unavailable for this window; do not treat missing sleep as zero hours.");
+  }
   if ((current.avg_stress ?? 0) >= 45) bottlenecks.push("Average stress is elevated; downshift practices may improve recovery more than training complexity.");
   if (activeDelta !== undefined && activeDelta > 35) bottlenecks.push("Active minutes increased sharply versus the comparison window.");
   if (sleepDelta !== undefined && sleepDelta < -10) bottlenecks.push("Sleep duration decreased materially versus the comparison window.");

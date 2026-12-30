@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { redactErrorMessage } from "../services/redaction.js";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -10,6 +11,9 @@ import { nativeGarminLogin } from "./garmin-login.js";
 
 export async function runAuthCommand(args: string[]): Promise<number> {
   const json = args.includes("--json");
+  if (args.some(a => a === "--cn" || a === "--domain" || a.startsWith("--domain="))) {
+    return printAuthFailure(json, "Use GARMIN_DOMAIN=garmin.cn or GARMIN_DOMAIN=garmin.com for both login and subsequent requests.");
+  }
   // Default path is the self-contained Node login. `--use-python` (or the
   // legacy `--install-helper`) opts into the Python `garminconnect` helper.
   const usePython = args.includes("--use-python") || args.includes("--install-helper");
@@ -43,8 +47,7 @@ async function runNativeAuth(args: string[], json: boolean): Promise<number> {
     });
     const store = new TokenStore(config.tokenPath);
     await store.withLock(async () => {
-      const existing = (await store.read()) ?? {};
-      await store.write({ ...existing, ...tokens, updated_at: new Date().toISOString() });
+      await store.write({ ...tokens, domain: config.domain, updated_at: new Date().toISOString() });
     });
     chmodSync(config.tokenPath, 0o600);
     return printAuthSuccess(json, config.tokenPath);
@@ -125,18 +128,31 @@ async function runPythonAuth(args: string[], json: boolean): Promise<number> {
   const python = helper.python;
 
   const helperPath = writeHelperScript();
-  const run = spawnSync(python, [helperPath, config.tokenPath], {
-    encoding: "utf8",
-    stdio: json ? "pipe" : "inherit",
-    env: {
-      ...process.env,
-      GARMIN_MCP_TOKEN_PATH: config.tokenPath
-    }
-  });
+  try {
+    // The helper must never import credentials from another account or region.
+    const freshPath = join(dirname(helperPath), "new-session.json");
+    const run = spawnSync(python, [helperPath, freshPath], {
+      encoding: "utf8",
+      stdio: json ? "pipe" : "inherit",
+      env: {
+        ...process.env,
+        GARMIN_MCP_TOKEN_PATH: freshPath,
+        GARMIN_IS_CN: config.domain === "garmin.cn" ? "true" : "false",
+        GARMIN_DOMAIN: config.domain
+      }
+    });
 
-  if (run.status !== 0) {
-    const detail = json ? `${run.stderr || run.stdout}`.trim() : "Garmin login helper failed";
-    return printAuthFailure(json, detail);
+    if (run.status !== 0) {
+      return printAuthFailure(json, "Garmin login helper failed. Check the selected region and try again.");
+    }
+    const store = new TokenStore(config.tokenPath);
+    const fresh = await new TokenStore(freshPath).read();
+    if (!fresh || (!fresh.di_token && !fresh.jwt_web)) return printAuthFailure(json, "The helper returned no usable session.");
+    await store.withLock(() => store.write({ ...fresh, domain: config.domain }));
+  } catch {
+    return printAuthFailure(json, "Could not save a new personal Garmin session.");
+  } finally {
+    rmSync(dirname(helperPath), { recursive: true, force: true });
   }
 
   try {
@@ -194,6 +210,7 @@ function printAuthSuccess(json: boolean, tokenPath: string): number {
 }
 
 function printAuthFailure(json: boolean, message: string): number {
+  message = redactErrorMessage(message);
   if (json) console.log(JSON.stringify({ ok: false, error: message }, null, 2));
   else console.error(message);
   return 1;
@@ -269,8 +286,12 @@ def main():
     if not email or not password:
         raise SystemExit("Garmin email and password are required.")
 
-    api = Garmin(email, password, prompt_mfa=prompt_mfa)
-    api.login(str(token_path))
+    is_cn = os.environ.get("GARMIN_DOMAIN") == "garmin.cn"
+    api = Garmin(email, password, is_cn=is_cn, prompt_mfa=prompt_mfa)
+    try:
+        api.login(str(token_path))
+    except Exception:
+        raise SystemExit("Garmin login helper failed.") from None
 
     data = {}
     if token_path.exists():
@@ -281,7 +302,7 @@ def main():
     data["updated_at"] = __import__("datetime").datetime.utcnow().isoformat() + "Z"
     token_path.write_text(json.dumps(data, indent=2) + "\n")
     token_path.chmod(0o600)
-    print("Garmin token saved:", token_path)
+
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ export function buildAgentManifest(client: AgentClientName = "generic") {
       docs: GARMIN_MCP_DOCS_URL,
       npm: "https://www.npmjs.com/package/garmin-mcp-unofficial",
       garmin_connect: "https://connect.garmin.com/",
-      garmin_health_api: "https://developer.garmin.com/gc-developer-program/health-api/"
+      garmin_health_api: "https://developer.garmin.com/gc-developer-program/overview/"
     }
   };
 }

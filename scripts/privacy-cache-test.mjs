@@ -74,8 +74,12 @@ assert.equal(nested.track?.points?.[0]?.longitude, undefined);
 assert.equal(nested.track?.points?.[0]?.elev, 100);
 assert.equal(nested.track?.points?.[1]?.elev, 110);
 
-assert.equal(redactSensitive({ access_token: 'abc', nested: { client_secret: 'def' } }).access_token, '[REDACTED]');
-assert.match(redactErrorMessage('Authorization: Bearer abc.def.ghi'), /REDACTED/);
+assert.equal(redactSensitive({ access_token: 'abc', oauth_token_secret: 'sec', cookie: 'sid=1', nested: { client_secret: 'def' } }).access_token, '[REDACTED]');
+assert.equal(redactSensitive({ oauth_token_secret: 'sec', cookie: 'sid=1' }).oauth_token_secret, '[REDACTED]');
+assert.equal(redactSensitive({ oauth_token_secret: 'sec', cookie: 'sid=1' }).cookie, '[REDACTED]');
+assert.equal(redactErrorMessage('Authorization: Bearer abc.def.ghi'), 'Authorization: [REDACTED]', 'Bearer redaction must not leak match index offset');
+assert.equal(redactErrorMessage('Authorization: Basic Y2xpZW50OnNlY3JldA=='), 'Authorization: [REDACTED]');
+assert.doesNotMatch(redactErrorMessage('Cookie: JWT_WEB=eyJsecret.token; oauth_token_secret=mysecret password=hunter2'), /eyJsecret|mysecret|hunter2/);
 assert.equal(buildPrivacyAudit().unofficial, true);
 assert.equal(buildPrivacyAudit().gps_redaction_default, true);
 

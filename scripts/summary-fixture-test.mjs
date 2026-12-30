@@ -210,4 +210,16 @@ assert.equal(failedHrv.data_quality.missing_or_failed.hrv, true);
 assert.equal(failedHrv.data_quality.availability.sleep, 'present');
 assert.ok(failedHrv.data_quality.notes.some((note) => /HRV request failed/i.test(note)));
 
+const weeklyMissingSleep = await buildWeeklySummary(emptyOvernightClient, { days: 7, compare_days: 0, timezone: 'UTC' });
+assert.equal(weeklyMissingSleep.scorecard.current.avg_sleep_hours, undefined);
+assert.notEqual(weeklyMissingSleep.diagnostic.load_classification, 'sleep_limited', 'missing sleep must not be treated as zero hours in weekly summary');
+assert.ok(
+  !weeklyMissingSleep.diagnostic.bottlenecks.some((item) => /Average sleep is below 6\.5h/i.test(item)),
+  'missing sleep must not report average sleep below 6.5h'
+);
+assert.ok(
+  weeklyMissingSleep.diagnostic.bottlenecks.some((item) => /Sleep data is unavailable/i.test(item)),
+  'missing sleep should explain that sleep data is unavailable'
+);
+
 console.log(JSON.stringify({ ok: true, daily: daily.kind, weekly: weekly.kind }, null, 2));

@@ -47,8 +47,9 @@ const OVERRIDE_FLOORS = {
 };
 
 function isVersionBelow(actual, floor) {
-  const left = String(actual).split('.').map((part) => Number.parseInt(part, 10) || 0);
-  const right = String(floor).split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const clean = (value) => String(value).trim().replace(/^[>=<^~\s]+/, '');
+  const left = clean(actual).split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const right = clean(floor).split('.').map((part) => Number.parseInt(part, 10) || 0);
   const length = Math.max(left.length, right.length);
   for (let index = 0; index < length; index += 1) {
     const a = left[index] ?? 0;

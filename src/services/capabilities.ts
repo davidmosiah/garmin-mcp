@@ -20,7 +20,7 @@ export function buildCapabilities() {
     auth_model: {
       type: "Local Garmin Connect login helper with user-only token storage",
       token_storage: "~/.garmin-mcp/garmin_tokens.json with 0600 permissions",
-      token_source: "Community garminconnect helper; this MCP does not store the Garmin password.",
+      token_source: "Built-in local Node login (with optional legacy Python garminconnect helper); this MCP does not store the Garmin password.",
       default_scopes: ["garmin-connect-personal"]
     },
     privacy_modes: [
@@ -67,7 +67,7 @@ export function buildCapabilities() {
       docs: GARMIN_MCP_DOCS_URL,
       npm: "https://www.npmjs.com/package/garmin-mcp-unofficial",
       garmin_developer_program: GARMIN_DEVELOPER_PORTAL_URL,
-      garmin_health_api: "https://developer.garmin.com/gc-developer-program/health-api/",
+      garmin_health_api: "https://developer.garmin.com/gc-developer-program/overview/",
       garmin_connect: "https://connect.garmin.com/",
       caveat: GARMIN_CONNECT_PERSONAL_BOUNDARY
     }

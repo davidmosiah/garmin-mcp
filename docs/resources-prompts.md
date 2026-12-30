@@ -4,6 +4,7 @@
 
 - `garmin://agent-manifest`
 - `garmin://capabilities`
+- `garmin://inventory`
 - `garmin://profile`
 - `garmin://latest/activity`
 - `garmin://summary/daily`

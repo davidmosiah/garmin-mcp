@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GarminClient } from '../dist/services/garmin-client.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'garmin-mcp-endpoint-contract-'));
 const tokenPath = join(dir, 'tokens.json');
-writeFileSync(tokenPath, JSON.stringify({ di_token: 'synthetic-token' }), { mode: 0o600 });
+writeFileSync(tokenPath, JSON.stringify({ domain: 'garmin.com', di_token: 'synthetic-token' }), { mode: 0o600 });
 
 const config = {
   tokenPath,
@@ -129,6 +129,71 @@ try {
       ...(scenario.refresh ? ['Bearer synthetic-refreshed'] : []),
     ], scenario.name);
   }
+  // An old or mismatched region must stop before the first request,
+  // including a forced refresh that rereads the file under its lock.
+  for (const domain of [undefined, "garmin.cn", "invalid"]) {
+    const path = join(dir, "unavailable.json");
+    const record = JSON.stringify({ domain, di_token: "fixture", jwt_web: "fixture", di_refresh_token: "fixture", di_client_id: "fixture" });
+    writeFileSync(path, record, {mode: 0o600});
+    const mismatched = new GarminClient({ ...config, tokenPath: path });
+    let sent = 0;
+    mismatched.fetchWithRetry = async () => { sent++; return Response.json({}); };
+    await assert.rejects(() => mismatched.get("/test"), /saved Garmin region/);
+    await assert.rejects(() => mismatched.refreshToken(true), /saved Garmin region/);
+    assert.equal(sent, 0);
+    assert.equal(readFileSync(path, "utf8"), record);
+  }
+  const { configuredDomain } = await import("../dist/services/config.js");
+  assert.throws(() => configuredDomain({GARMIN_DOMAIN: "china"}), /GARMIN_DOMAIN/);
+  assert.throws(() => configuredDomain({GARMIN_IS_CN: "yes"}), /GARMIN_IS_CN/);
+  assert.throws(() => configuredDomain({GARMIN_IS_CN: "true", GARMIN_DOMAIN: "garmin.com"}), /Conflicting/);
+  assert.equal(configuredDomain({GARMIN_DOMAIN: "cn"}), "garmin.cn");
+  assert.equal(configuredDomain({GARMIN_IS_CN: "false"}, "garmin.cn"), "garmin.com");
+
+  // Verify garmin.cn routes API, DI token refresh, and JWT web headers to *.garmin.cn.
+  {
+    const makeJwt = (exp) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({ client_id: 'cn-client', exp })).toString('base64url');
+      return `${header}.${payload}.sig`;
+    };
+    const cnTokenPath = join(dir, 'tokens-cn.json');
+    writeFileSync(cnTokenPath, JSON.stringify({
+      domain: 'garmin.cn',
+      di_token: makeJwt(1),
+      di_refresh_token: 'cn-refresh',
+      di_client_id: 'cn-client',
+      jwt_web: 'cn-web-jwt'
+    }), { mode: 0o600 });
+    const cnCalls = [];
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      cnCalls.push({ url, headers: new Headers(init.headers) });
+      if (url.includes('diauth.garmin.cn/di-oauth2-service/oauth/token')) {
+        return Response.json({
+          access_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
+          refresh_token: 'cn-refresh-rotated'
+        });
+      }
+      return Response.json({ displayName: 'cn-fixture' });
+    };
+    try {
+      const cnClient = new GarminClient({ ...config, tokenPath: cnTokenPath, domain: 'garmin.cn' });
+      const profile = await cnClient.get('/userprofile-service/socialProfile');
+      assert.equal(profile.displayName, 'cn-fixture');
+      assert.equal(cnCalls.length, 2);
+      assert.equal(cnCalls[0].url, 'https://diauth.garmin.cn/di-oauth2-service/oauth/token');
+      assert.equal(cnCalls[1].url, 'https://connectapi.garmin.cn/userprofile-service/socialProfile');
+      assert.equal(JSON.parse(readFileSync(cnTokenPath, 'utf8')).domain, 'garmin.cn');
+      assert.equal(cnCalls[1].headers.get('origin'), 'https://connect.garmin.cn');
+      assert.equal(cnCalls[1].headers.get('referer'), 'https://connect.garmin.cn/modern/');
+      assert.equal(cnCalls[1].headers.get('di-backend'), 'connectapi.garmin.cn');
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+
   console.log(JSON.stringify({ ok: true, suite: 'endpoint-contracts', requests: requestedUrls.length, persistent_cases: persistentCases.length }, null, 2));
 } finally {
   globalThis.fetch = originalFetch;

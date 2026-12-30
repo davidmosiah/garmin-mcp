@@ -1,13 +1,22 @@
-const SENSITIVE_KEY_PATTERN = /^(access[_-]?token|refresh[_-]?token|id[_-]?token|di[_-]?token|di[_-]?refresh[_-]?token|jwt[_-]?web|csrf[_-]?token|client[_-]?secret|authorization|password|api[_-]?key)$/i;
+const SENSITIVE_KEY_PATTERN = /^(access[_-]?token|refresh[_-]?token|id[_-]?token|di[_-]?token|di[_-]?refresh[_-]?token|oauth[_-]?token(?:[_-]?secret)?|consumer[_-]?secret|mfa[_-]?token|service[_-]?ticket[_-]?id|jwt[_-]?web|csrf[_-]?token|client[_-]?secret|authorization|cookie|set[_-]?cookie|password|api[_-]?key)$/i;
 
 const SECRET_VALUE_PATTERNS: RegExp[] = [
+  /((?:Bearer|Basic)\s+)\S+/gi,
+  /((?:authorization|set-cookie|cookie)["'*_]{0,3}\s*[:=]\s*)[^\r\n]+/gi,
+  /((?:password|access[_-]?token|refresh[_-]?token|di[_-]?token|di[_-]?refresh[_-]?token|oauth[_-]?token(?:[_-]?secret)?|mfa[_-]?token|csrf[_-]?token|consumer[_-]?secret|client[_-]?secret|api[_-]?key|ticket|service[_-]?ticket[_-]?id|jwt[_-]?web)["'*_]{0,3}\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&]+)/gi,
   /Bearer\s+[A-Za-z0-9._~+/=-]+/gi,
+  /Basic\s+[A-Za-z0-9+/=]{8,}/gi,
   /(access_token["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
   /(refresh_token["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
   /(di_token["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
   /(di_refresh_token["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
+  /(oauth_token_secret["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
+  /(oauth_token["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
+  /(oauth_signature["'=:\s]+)[A-Za-z0-9._~+/=%-]+/gi,
+  /(JWT_WEB=)[^;\s"']+/gi,
   /(jwt_web["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
-  /(client_secret["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi
+  /(client_secret["'=:\s]+)[A-Za-z0-9._~+/=-]+/gi,
+  /(password["'=:\s]+)[^\s"',;&}]+/gi
 ];
 
 export const REDACTED_KEY_PATTERNS = [
@@ -42,7 +51,7 @@ export function redactErrorMessage(message: string): string {
 }
 
 function redactSecretStrings(message: string): string {
-  return SECRET_VALUE_PATTERNS.reduce((current, pattern) => current.replace(pattern, (_match, prefix: string) => {
-    return prefix ? `${prefix}[REDACTED]` : "[REDACTED]";
+  return SECRET_VALUE_PATTERNS.reduce((current, pattern) => current.replace(pattern, (_match: string, prefix?: unknown) => {
+    return typeof prefix === "string" ? `${prefix}[REDACTED]` : "[REDACTED]";
   }), message);
 }

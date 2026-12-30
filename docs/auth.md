@@ -1,5 +1,12 @@
 # Auth
 
+## Upgrading from 0.8.0
+
+The next release requires a one-time sign-in for token files without a region. Set `GARMIN_DOMAIN=garmin.com` (default) or `GARMIN_DOMAIN=garmin.cn` in the environment of both the CLI and your MCP client. The alias `cn` also selects China. If you use `GARMIN_IS_CN`, choose `true` or `false` and keep it consistent with `GARMIN_DOMAIN`.
+
+Run `garmin-mcp-server auth` locally, then `garmin-mcp-server doctor`. A new login replaces the previous session. Use distinct `GARMIN_TOKEN_PATH` values to keep two accounts. On a mismatch the connector stops before a request. Region selection chooses hosts and does not change the profile or token path. The provider flows are covered by synthetic responses. Live login availability depends on Garmin.
+
+
 Garmin MCP uses unofficial Garmin Connect personal token mode.
 
 ```bash

@@ -5,6 +5,7 @@
 // `fetch(url, init)` call. No new npm dependencies — Node built-ins only.
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface RetryOptions {
   vendor: string;                  // e.g. "garmin" — used for stderr log prefix
@@ -12,6 +13,7 @@ export interface RetryOptions {
   maxAttempts?: number;            // total attempts incl. first try (default 3)
   baseDelayMs?: number;            // first backoff step (default 500ms)
   maxDelayMs?: number;             // cap individual backoff (default 30_000ms)
+  timeoutMs?: number;              // per-attempt network timeout (default 30_000ms, <=0 disables)
   jitterRatio?: number;            // +/- jitter fraction (default 0.2)
   logger?: (message: string) => void; // override for tests; defaults to stderr
   sleeper?: (ms: number) => Promise<void>; // override for tests
@@ -29,13 +31,14 @@ export async function fetchWithRetry(
   const max = Math.max(1, options.maxAttempts ?? 3);
   const base = options.baseDelayMs ?? 500;
   const cap = options.maxDelayMs ?? 30_000;
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs);
   const jitter = Math.max(0, Math.min(0.95, options.jitterRatio ?? 0.2));
   const log = options.logger ?? ((m) => { process.stderr.write(`${m}\n`); });
   const sleep = options.sleeper ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = options.now ?? (() => Date.now());
 
   if (process.env[options.envFlag] === "true") {
-    return fetchFn(url, init);
+    return fetchWithOptionalTimeout(fetchFn, url, init, timeoutMs);
   }
 
   let lastError: unknown;
@@ -45,8 +48,9 @@ export async function fetchWithRetry(
     let response: Response | undefined;
     let networkError: unknown;
     try {
-      response = await fetchFn(url, init);
+      response = await fetchWithOptionalTimeout(fetchFn, url, init, timeoutMs);
     } catch (error) {
+      if (init?.signal?.aborted) throw error;
       networkError = error;
     }
 
@@ -90,6 +94,53 @@ function computeBackoff(
   const jitter = bounded * jitterRatio;
   const delta = (Math.random() * 2 - 1) * jitter;
   return Math.max(0, Math.round(bounded + delta));
+}
+
+function resolveTimeoutMs(explicitTimeoutMs?: number): number {
+  if (explicitTimeoutMs !== undefined) return explicitTimeoutMs;
+  const raw = process.env.GARMIN_HTTP_TIMEOUT_MS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return DEFAULT_TIMEOUT_MS;
+}
+
+async function fetchWithOptionalTimeout(
+  fetchFn: FetchFn,
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number
+): Promise<Response> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return fetchFn(url, init);
+  }
+  const controller = new AbortController();
+  const externalSignal = init?.signal;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+  try {
+    return await fetchFn(url, init ? { ...init, signal: controller.signal } : { signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(`Request timed out after ${timeoutMs}ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
 }
 
 function parseRetryAfter(value: string | null, nowMs: number): number | undefined {

@@ -55,7 +55,7 @@ export function buildDataInventory() {
     mcp_name: capabilities.mcp_name,
     generated_at: new Date().toISOString(),
     unofficial: Boolean(capabilities.unofficial),
-    data_access_model: capabilities.auth_model ? "oauth_api" : "local_or_unofficial_api",
+    data_access_model: capabilities.unofficial ? "local_or_unofficial_api" : (capabilities.auth_model ? "oauth_api" : "local_or_unofficial_api"),
     auth: capabilities.auth_model ?? capabilities.auth,
     scopes,
     api_boundary: capabilities.api_boundary,

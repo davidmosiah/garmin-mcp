@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import type { GarminTokenSet } from "../types.js";
@@ -22,16 +23,25 @@ export class TokenStore {
       return JSON.parse(text) as GarminTokenSet;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw error;
+      throw new Error("Unable to read the stored Garmin session.");
     }
   }
 
   async write(tokens: GarminTokenSet): Promise<void> {
     await fs.mkdir(dirname(this.tokenPath), { recursive: true, mode: 0o700 });
-    const tmp = `${this.tokenPath}.tmp-${process.pid}`;
-    await fs.writeFile(tmp, JSON.stringify(tokens, null, 2), { mode: 0o600 });
-    await fs.rename(tmp, this.tokenPath);
-    await fs.chmod(this.tokenPath, 0o600).catch(() => undefined);
+    const tmp = `${this.tokenPath}.tmp-${process.pid}-${randomUUID()}`;
+    const handle = await fs.open(tmp, "wx", 0o600);
+    try {
+      try {
+        await handle.writeFile(JSON.stringify(tokens, null, 2));
+      } finally {
+        await handle.close();
+      }
+      await fs.rename(tmp, this.tokenPath);
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => undefined);
+      throw error;
+    }
   }
 
   async clear(): Promise<void> {

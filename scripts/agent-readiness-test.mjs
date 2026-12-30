@@ -25,6 +25,7 @@ try {
 
   const tokenPath = join(dir, 'garmin_tokens.json');
   writeFileSync(tokenPath, JSON.stringify({
+    domain: 'garmin.com',
     di_refresh_token: 'refresh',
     di_client_id: 'client-id'
   }), { mode: 0o600 });
@@ -46,6 +47,7 @@ try {
 
   writeFileSync(tokenPath, JSON.stringify({
     di_token: 'not-a-jwt',
+    domain: 'garmin.com',
     di_refresh_token: 'refresh',
     di_client_id: 'client-id',
     display_name: 'fixture-user'

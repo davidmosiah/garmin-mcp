@@ -23,8 +23,11 @@ const SSO_PAGE_USER_AGENT =
 
 const SSO_SUCCESSFUL = "SUCCESSFUL";
 const SSO_MFA_REQUIRED = "MFA_REQUIRED";
+const DEFAULT_LOGIN_TIMEOUT_MS = 30_000;
 const SSO_BLOCK_GUIDANCE =
   "Garmin's private SSO endpoint may be rate-limiting or Cloudflare-challenging this headless login. Stop retrying for a while, then retry from a normal residential/browser-like network. If it keeps failing, use the legacy `auth --use-python` / `auth --install-helper` helper or place a valid Garmin token file from a trusted local flow at ~/.garmin-mcp/garmin_tokens.json. Do not paste credentials or tokens into chat.";
+const SSO_NOT_FOUND_GUIDANCE =
+  "Garmin's private mobile SSO path returned HTTP 404, which usually indicates Garmin auth endpoint drift rather than rate-limiting. Update `garmin-mcp-unofficial` to the latest version, try `auth --use-python` as a fallback, or open an issue with sanitized output. Do not paste credentials or tokens into chat.";
 
 export interface GarminLoginInput {
   email: string;
@@ -43,6 +46,8 @@ export interface NativeLoginDeps {
   /** Injectable fetch + consumer fetch for testing. Defaults to global fetch + S3. */
   fetchImpl?: typeof fetch;
   getConsumer?: () => Promise<OAuthConsumer>;
+  /** Per-request network timeout in milliseconds. Defaults to 30000ms. */
+  timeoutMs?: number;
 }
 
 interface OAuth1Token {
@@ -67,23 +72,25 @@ export async function nativeGarminLogin(
   deps: NativeLoginDeps = {}
 ): Promise<GarminTokenSet> {
   const domain = input.domain ?? "garmin.com";
+  if (domain !== "garmin.com" && domain !== "garmin.cn") throw new Error("Invalid Garmin region.");
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
   const jar = new CookieJar();
   const ssoHost = `https://sso.${domain}`;
   const connectApiHost = `https://connectapi.${domain}`;
   const serviceUrl = `https://mobile.integration.${domain}/gcm/android`;
 
   // 1. Seed SSO cookies.
-  await ssoFetch(fetchImpl, jar, "GET", `${ssoHost}/sso/mobile/sso/en/sign-in?clientId=${CLIENT_ID}`, {
+  await ssoFetch(fetchImpl, jar, "GET", `${ssoHost}/mobile/sso/en/sign-in?clientId=${CLIENT_ID}`, {
     headers: { ...ssoPageHeaders(), "Sec-Fetch-Site": "none" }
-  });
+  }, timeoutMs);
 
   // 2. Submit credentials.
   const loginParams = new URLSearchParams({ clientId: CLIENT_ID, locale: "en-US", service: serviceUrl });
-  const loginResp = await ssoFetch(fetchImpl, jar, "POST", `${ssoHost}/sso/mobile/api/login?${loginParams.toString()}`, {
+  const loginResp = await ssoFetch(fetchImpl, jar, "POST", `${ssoHost}/mobile/api/login?${loginParams.toString()}`, {
     headers: { ...ssoPageHeaders(), "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ username: input.email, password: input.password, rememberMe: false, captchaToken: "" })
-  });
+  }, timeoutMs);
   const loginJson = await parseJson(loginResp);
   const loginType = responseStatusType(loginJson);
 
@@ -98,10 +105,10 @@ export async function nativeGarminLogin(
     const mfaMethod = typeof mfaInfo.mfaLastMethodUsed === "string" ? mfaInfo.mfaLastMethodUsed : "email";
     const code = (await input.promptMfa()).trim();
     if (!code) throw new Error("Garmin MFA code was empty.");
-    const mfaResp = await ssoFetch(fetchImpl, jar, "POST", `${ssoHost}/sso/mobile/api/mfa/verifyCode?${loginParams.toString()}`, {
+    const mfaResp = await ssoFetch(fetchImpl, jar, "POST", `${ssoHost}/mobile/api/mfa/verifyCode?${loginParams.toString()}`, {
       headers: { ...ssoPageHeaders(), "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ mfaMethod, mfaVerificationCode: code, rememberMyBrowser: false, reconsentList: [], mfaSetup: false })
-    });
+    }, timeoutMs);
     const mfaJson = await parseJson(mfaResp);
     if (responseStatusType(mfaJson) !== SSO_SUCCESSFUL) {
       throw new Error(`Garmin MFA verification failed: ${responseStatusDetail(mfaJson, mfaResp)}`);
@@ -112,9 +119,9 @@ export async function nativeGarminLogin(
   }
 
   // 3. Exchange ticket → OAuth1 → OAuth2 (signed with the Garmin consumer key).
-  const consumer = await (deps.getConsumer ?? (() => fetchConsumer(fetchImpl)))();
-  const oauth1 = await getOAuth1Token(fetchImpl, jar, consumer, ticket, connectApiHost, serviceUrl, domain);
-  const oauth2 = await exchangeOAuth2(fetchImpl, jar, consumer, oauth1, connectApiHost, domain);
+  const consumer = await (deps.getConsumer ?? (() => fetchConsumer(fetchImpl, timeoutMs)))();
+  const oauth1 = await getOAuth1Token(fetchImpl, jar, consumer, ticket, connectApiHost, serviceUrl, domain, timeoutMs);
+  const oauth2 = await exchangeOAuth2(fetchImpl, jar, consumer, oauth1, connectApiHost, domain, timeoutMs);
 
   return tokenSetFromOAuth2(oauth2);
 }
@@ -137,7 +144,8 @@ async function getOAuth1Token(
   ticket: string,
   connectApiHost: string,
   serviceUrl: string,
-  domain: string
+  domain: string,
+  timeoutMs: number
 ): Promise<OAuth1Token> {
   const url =
     `${connectApiHost}/oauth-service/oauth/preauthorized` +
@@ -145,10 +153,10 @@ async function getOAuth1Token(
     `&login-url=${encodeURIComponent(serviceUrl)}` +
     `&accepts-mfa-tokens=true`;
   const auth = oauth1Header("GET", url, { consumer });
-  const resp = await fetchImpl(url, {
+  const resp = await fetchWithTimeout(fetchImpl, url, {
     method: "GET",
     headers: { "User-Agent": OAUTH_USER_AGENT, Authorization: auth, Cookie: jar.header(url) }
-  });
+  }, timeoutMs);
   if (!resp.ok) {
     throw new Error(`Garmin OAuth1 preauthorized failed (HTTP ${resp.status}). The login ticket may have expired — retry login.`);
   }
@@ -166,7 +174,8 @@ async function exchangeOAuth2(
   consumer: OAuthConsumer,
   oauth1: OAuth1Token,
   connectApiHost: string,
-  domain: string
+  domain: string,
+  timeoutMs: number
 ): Promise<OAuth2Response> {
   const url = `${connectApiHost}/oauth-service/oauth/exchange/user/2.0`;
   const form: Record<string, string> = { audience: "GARMIN_CONNECT_MOBILE_ANDROID_DI" };
@@ -178,7 +187,7 @@ async function exchangeOAuth2(
     token: { key: oauth1.oauth_token, secret: oauth1.oauth_token_secret },
     bodyParams: form
   });
-  const resp = await fetchImpl(url, {
+  const resp = await fetchWithTimeout(fetchImpl, url, {
     method: "POST",
     headers: {
       "User-Agent": OAUTH_USER_AGENT,
@@ -187,7 +196,7 @@ async function exchangeOAuth2(
       Cookie: jar.header(url)
     },
     body
-  });
+  }, timeoutMs);
   if (!resp.ok) {
     throw new Error(`Garmin OAuth2 exchange failed (HTTP ${resp.status}).`);
   }
@@ -199,8 +208,8 @@ async function exchangeOAuth2(
   return json as unknown as OAuth2Response;
 }
 
-export async function fetchConsumer(fetchImpl: typeof fetch): Promise<OAuthConsumer> {
-  const resp = await fetchImpl(OAUTH_CONSUMER_URL);
+export async function fetchConsumer(fetchImpl: typeof fetch, timeoutMs = DEFAULT_LOGIN_TIMEOUT_MS): Promise<OAuthConsumer> {
+  const resp = await fetchWithTimeout(fetchImpl, OAUTH_CONSUMER_URL, undefined, timeoutMs);
   if (!resp.ok) throw new Error(`Could not fetch Garmin OAuth consumer (HTTP ${resp.status}).`);
   const json = await parseJson(resp);
   if (typeof json.consumer_key !== "string" || typeof json.consumer_secret !== "string") {
@@ -301,16 +310,43 @@ function ssoPageHeaders(): Record<string, string> {
   };
 }
 
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number
+): Promise<Response> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return fetchImpl(url, { ...init, redirect: "error" });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Garmin login request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, redirect: "error", signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      const reason = controller.signal.reason;
+      throw reason instanceof Error ? reason : new Error(`Garmin login request timed out after ${timeoutMs}ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function ssoFetch(
   fetchImpl: typeof fetch,
   jar: CookieJar,
   method: string,
   url: string,
-  init: { headers: Record<string, string>; body?: string }
+  init: { headers: Record<string, string>; body?: string },
+  timeoutMs: number
 ): Promise<Response> {
   const cookie = jar.header(url);
   const headers = cookie ? { ...init.headers, Cookie: cookie } : init.headers;
-  const response = await fetchImpl(url, { method, headers, body: init.body });
+  const response = await fetchWithTimeout(fetchImpl, url, { method, headers, body: init.body }, timeoutMs);
   jar.capture(response);
   return response;
 }
@@ -339,14 +375,17 @@ function responseStatusType(json: Record<string, unknown>): string | undefined {
 function responseStatusDetail(json: Record<string, unknown>, response?: Response): string {
   const status = json.responseStatus as Record<string, unknown> | undefined;
   const type = typeof status?.type === "string" ? status.type : "UNKNOWN";
-  const message = typeof status?.message === "string" ? status.message : "";
-  const base = message ? `${type}: ${message}` : type;
+  const base = /^[A-Z_0-9-]{1,64}$/.test(type) ? type : "UNKNOWN";
   const statusText = response && !response.ok ? httpStatus(response) : undefined;
   const keys = Object.keys(json).filter((key) => key !== "password" && key !== "username").slice(0, 6);
 
   if (type !== "UNKNOWN") {
     const hint = response && isLikelySsoBlockStatus(response.status) ? ` ${SSO_BLOCK_GUIDANCE}` : "";
     return [statusText, base].filter(Boolean).join("; ") + hint;
+  }
+
+  if (response?.status === 404) {
+    return `${httpStatus(response)}; Garmin SSO endpoint not found (possible Garmin auth URL drift). ${SSO_NOT_FOUND_GUIDANCE}`;
   }
 
   if (response?.status === 429) {

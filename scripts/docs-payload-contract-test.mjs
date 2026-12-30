@@ -156,7 +156,7 @@ try {
   const tokenPath = path.join(home, '.garmin-mcp', 'garmin_tokens.json');
   writeFileSync(
     tokenPath,
-    JSON.stringify({ di_token: syntheticJwt(), di_refresh_token: 'synthetic-refresh', di_client_id: 'synthetic-client' }),
+    JSON.stringify({ domain: 'garmin.com', di_token: syntheticJwt(), di_refresh_token: 'synthetic-refresh', di_client_id: 'synthetic-client' }),
     { mode: 0o600 }
   );
   chmodSync(tokenPath, 0o600);
@@ -232,7 +232,7 @@ try {
   const namedTokenPath = path.join(home, '.garmin-mcp', 'garmin_tokens_named.json');
   writeFileSync(
     namedTokenPath,
-    JSON.stringify({ di_token: syntheticJwt(), di_refresh_token: 'synthetic-refresh', display_name: 'synthetic-user' }),
+    JSON.stringify({ domain: 'garmin.com', di_token: syntheticJwt(), di_refresh_token: 'synthetic-refresh', display_name: 'synthetic-user' }),
     { mode: 0o600 }
   );
   chmodSync(namedTokenPath, 0o600);
@@ -250,8 +250,8 @@ try {
   for (const file of Object.keys(EXPECTED_BLOCKS)) {
     for (const block of extractJsonBlocks(file)) {
       const lowered = block.raw.toLowerCase();
-      for (const needle of ['di_token"', 'password', 'refresh_token"', 'latitude', 'longitude']) {
-        assert.ok(!lowered.includes(needle), `${file}:${block.line} must not publish "${needle}"`);
+      for (const needle of ['"di_token"', '"di_refresh_token"', '"refresh_token"', 'password', 'latitude', 'longitude']) {
+        assert.ok(!lowered.includes(needle), `${file}:${block.line} must not publish ${needle}`);
       }
     }
   }

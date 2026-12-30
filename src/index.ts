@@ -9,6 +9,7 @@ import { SERVER_NAME, SERVER_VERSION } from "./constants.js";
 import { runCliCommand } from "./cli/commands.js";
 import { registerGarminPrompts } from "./prompts/garmin-prompts.js";
 import { registerGarminResources } from "./resources/garmin-resources.js";
+import { redactErrorMessage } from "./services/redaction.js";
 import { registerGarminTools } from "./tools/garmin-tools.js";
 
 function createServer(): McpServer {
@@ -35,6 +36,9 @@ async function runHttp(): Promise<void> {
   const host = localHttpHost(configuredHost);
   const originHost = configuredHost.toLowerCase() === "localhost" ? "localhost" : host;
   const port = Number(process.env.GARMIN_MCP_PORT ?? 3000);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("GARMIN_MCP_PORT must be an integer between 0 and 65535.");
+  }
   const allowedOrigin = process.env.GARMIN_MCP_ALLOWED_ORIGIN ?? formatLocalHttpOrigin(originHost, port);
 
   app.use(express.json({ limit: "1mb", inflate: false }));
@@ -60,7 +64,8 @@ async function runHttp(): Promise<void> {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
-      console.error("MCP HTTP request failed:", error);
+      const message = redactErrorMessage(error instanceof Error ? error.message : String(error));
+      console.error(`MCP HTTP request failed: ${message}`);
       if (!res.headersSent) {
         res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
       }
@@ -78,7 +83,8 @@ let cliResult: number | undefined;
 try {
   cliResult = await runCliCommand(process.argv.slice(2));
 } catch (error) {
-  console.error(`Error: ${(error as Error).message}`);
+  const message = redactErrorMessage(error instanceof Error ? error.message : String(error));
+  console.error(`Error: ${message}`);
   process.exitCode = 1;
 }
 

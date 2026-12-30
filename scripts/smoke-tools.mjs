@@ -64,6 +64,29 @@ try {
   const inventoryResult = await client.callTool({ name: 'garmin_data_inventory', arguments: { response_format: 'json' } });
   assert.equal(inventoryResult.structuredContent?.kind, 'data_inventory');
   assert.equal(typeof inventoryResult.structuredContent?.source, 'string');
+  assert.equal(inventoryResult.structuredContent?.data_access_model, 'local_or_unofficial_api');
+
+  const sleepTool = tools.tools.find((t) => t.name === 'garmin_get_sleep_day');
+  const weightTool = tools.tools.find((t) => t.name === 'garmin_get_weight_range');
+  assert.ok(sleepTool?.inputSchema?.properties?.explicit_user_intent, 'date tools must accept explicit_user_intent for privacy_mode=raw');
+  assert.ok(weightTool?.inputSchema?.properties?.explicit_user_intent, 'weight range tool must accept explicit_user_intent for privacy_mode=raw');
+
+  let traversalRejected = false;
+  try {
+    const traversalResult = await client.callTool({ name: 'garmin_get_activity', arguments: { id: '../../userprofile-service/socialProfile' } });
+    const serialized = JSON.stringify(traversalResult);
+    traversalRejected = traversalResult.isError === true && !/token not found/i.test(serialized);
+  } catch (error) {
+    traversalRejected = !/token not found/i.test(String(error));
+  }
+  assert.equal(traversalRejected, true, 'activity id path traversal must be rejected before contacting Garmin or token lookup');
+
+  for (const badDate of ['2026-02-31', '2026-08-06../../evil']) {
+    const badDateResult = await client.callTool({ name: 'garmin_get_sleep_day', arguments: { date: badDate } });
+    assert.equal(badDateResult.isError, true, `invalid date ${badDate} must fail`);
+    assert.equal(badDateResult.structuredContent, undefined, 'makeError must omit structuredContent');
+    assert.match(JSON.stringify(badDateResult.content), /Invalid date/);
+  }
 
   const manifestResult = await client.callTool({ name: 'garmin_agent_manifest', arguments: { client: 'hermes', response_format: 'json' } });
   assert.equal(manifestResult.structuredContent?.client, 'hermes');

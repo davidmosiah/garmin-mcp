@@ -1,3 +1,4 @@
+import { requireTokenRegion } from "./config.js";
 import { URL, URLSearchParams } from "node:url";
 import { DEFAULT_LIMIT, GARMIN_CONNECT_API_BASE_URL, GARMIN_DI_TOKEN_URL, MAX_GARMIN_LIMIT } from "../constants.js";
 import type { GarminConfig, GarminTokenSet } from "../types.js";
@@ -24,6 +25,8 @@ export class GarminClient {
   private readonly tokenStore: TokenStore;
 
   constructor(private readonly config: GarminConfig) {
+    if (config.domain !== "garmin.com" && config.domain !== "garmin.cn") throw new Error("Invalid Garmin region.");
+    this.config = { ...config };
     this.tokenStore = new TokenStore(config.tokenPath);
   }
 
@@ -144,6 +147,8 @@ export class GarminClient {
 
   private async getValidToken(): Promise<GarminTokenSet> {
     const tokens = await this.tokenStore.read();
+    if (tokens) requireTokenRegion(tokens, this.config.domain);
+    if (!tokens?.di_token && !tokens?.jwt_web && tokens?.di_refresh_token && tokens.di_client_id) return this.refreshToken(false);
     if (!tokens?.di_token && !tokens?.jwt_web) {
       throw new Error(`Garmin token not found at ${this.config.tokenPath}. Run \`garmin-mcp-server auth\` first.`);
     }
@@ -159,6 +164,7 @@ export class GarminClient {
       if (!current?.di_refresh_token || !current.di_client_id) {
         throw new Error("Garmin DI refresh token not found. Run `garmin-mcp-server auth` again.");
       }
+      requireTokenRegion(current, this.config.domain);
       if (!force && current.di_token && !tokenExpiresSoon(current.di_token)) return current;
 
       const body = new URLSearchParams({
@@ -166,14 +172,19 @@ export class GarminClient {
         client_id: current.di_client_id,
         refresh_token: current.di_refresh_token
       });
-      const response = await this.fetchWithRetry(GARMIN_DI_TOKEN_URL, {
+      const diTokenUrl = this.config.domain === "garmin.cn"
+        ? "https://diauth.garmin.cn/di-oauth2-service/oauth/token"
+        : GARMIN_DI_TOKEN_URL;
+      const response = await this.fetchWithRetry(diTokenUrl, {
         method: "POST",
         headers: this.formHeaders(current.di_client_id),
         body: body.toString()
       });
       const data = await this.parseResponse(response) as Record<string, unknown>;
+      if (typeof data?.access_token !== "string" || !data.access_token) throw new Error("Garmin did not return a refreshed credential.");
       const refreshed = {
         ...current,
+        domain: this.config.domain,
         di_token: String(data.access_token ?? current.di_token ?? ""),
         di_refresh_token: typeof data.refresh_token === "string" ? data.refresh_token : current.di_refresh_token,
         di_client_id: extractClientIdFromJwt(String(data.access_token ?? "")) ?? current.di_client_id,
@@ -199,10 +210,11 @@ export class GarminClient {
     };
     if (tokens.di_token) headers.Authorization = `Bearer ${tokens.di_token}`;
     if (tokens.jwt_web) {
+      const domain = this.config.domain;
       headers.Cookie = `JWT_WEB=${tokens.jwt_web}`;
-      headers.Origin = "https://connect.garmin.com";
-      headers.Referer = "https://connect.garmin.com/modern/";
-      headers["DI-Backend"] = "connectapi.garmin.com";
+      headers.Origin = `https://connect.${domain}`;
+      headers.Referer = `https://connect.${domain}/modern/`;
+      headers["DI-Backend"] = `connectapi.${domain}`;
       if (tokens.csrf_token) headers["connect-csrf-token"] = tokens.csrf_token;
     }
     return headers;
@@ -235,7 +247,7 @@ export class GarminClient {
       vendor: "garmin",
       envFlag: "GARMIN_NO_RETRY"
     });
-    return fetchWithCache(url, init, {
+    return fetchWithCache(url, { ...init, redirect: "error" }, {
       defaultTtlSeconds: 60,
       envVarBypass: "GARMIN_NO_CACHE",
       innerFetch: retryWrappedFetch

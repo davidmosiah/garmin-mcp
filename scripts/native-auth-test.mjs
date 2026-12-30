@@ -66,10 +66,13 @@ function mockFetch(spec) {
   const fetchImpl = async (url, init = {}) => {
     calls.push({ url: String(url), method: (init.method || 'GET').toUpperCase(), headers: init.headers || {}, body: init.body });
     const u = String(url);
-    if (u.includes('/sso/mobile/sso/en/sign-in')) {
+    if (u.includes('/sso/mobile/')) {
+      throw new Error(`regression: mobile SSO URL must not include extra /sso prefix: ${u}`);
+    }
+    if (u.includes('/mobile/sso/en/sign-in')) {
       return new Response('', { status: 200, headers: { 'set-cookie': 'GARMIN-SSO=1; Path=/' } });
     }
-    if (u.includes('/sso/mobile/api/login')) {
+    if (u.includes('/mobile/api/login')) {
       const body = spec.loginRaw ?? JSON.stringify(spec.login);
       return new Response(body, {
         status: spec.loginStatus ?? 200,
@@ -77,7 +80,7 @@ function mockFetch(spec) {
         headers: spec.loginHeaders ?? { 'content-type': spec.loginRaw ? 'text/html' : 'application/json' }
       });
     }
-    if (u.includes('/sso/mobile/api/mfa/verifyCode')) {
+    if (u.includes('/mobile/api/mfa/verifyCode')) {
       return new Response(JSON.stringify(spec.mfa), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (u.includes('/oauth-service/oauth/preauthorized')) {
@@ -106,8 +109,10 @@ function mockFetch(spec) {
   assert.equal(tokens.di_refresh_token, 'rt-final');
   assert.equal(tokens.di_client_id, 'exchange-client');
   assert.ok(tokens.di_token);
+  // Confirm no mobile SSO URL carries the broken /sso/mobile/ prefix (issue #29).
+  assert.ok(calls.every((c) => !c.url.includes('/sso/mobile/')), 'mobile SSO URLs must not include duplicate /sso prefix');
   // Confirm the cookie set during sign-in was carried into the login POST.
-  const loginCall = calls.find((c) => c.url.includes('/sso/mobile/api/login'));
+  const loginCall = calls.find((c) => c.url.includes('/mobile/api/login'));
   assert.ok(String(loginCall.headers.Cookie || '').includes('GARMIN-SSO=1'), 'login POST must send the SSO cookie');
   // Confirm the OAuth1 preauthorized + exchange were signed.
   const preauth = calls.find((c) => c.url.includes('preauthorized'));
@@ -146,7 +151,11 @@ function mockFetch(spec) {
   });
   await assert.rejects(
     () => nativeGarminLogin({ email: 'a@b.com', password: 'wrong' }, { fetchImpl, getConsumer: async () => CONSUMER }),
-    /Garmin login failed: INVALID_CREDENTIALS: bad password/
+    (error) => {
+      assert.match(error.message, /Garmin login failed: INVALID_CREDENTIALS/);
+      assert.doesNotMatch(error.message, /bad password/);
+      return true;
+    }
   );
 }
 
@@ -212,6 +221,40 @@ function mockFetch(spec) {
       assert.doesNotMatch(error.message, /UNKNOWN/);
       return true;
     }
+  );
+}
+
+// ---- 9b. HTTP 404 reports auth endpoint drift, not Cloudflare throttling ----
+{
+  const { fetchImpl } = mockFetch({
+    loginStatus: 404,
+    loginStatusText: 'Not Found',
+    login: { status: 404, error: 'Not Found', path: '/mobile/api/login' }
+  });
+  await assert.rejects(
+    () => nativeGarminLogin({ email: 'a@b.com', password: 'pw' }, { fetchImpl, getConsumer: async () => CONSUMER }),
+    (error) => {
+      assert.match(error.message, /HTTP 404 Not Found/);
+      assert.match(error.message, /endpoint not found|endpoint drift/i);
+      assert.doesNotMatch(error.message, /Cloudflare-challenging/);
+      return true;
+    }
+  );
+}
+
+// ---- 9c. Stalled SSO fetch aborts cleanly when timeoutMs expires ------------
+{
+  const hangingFetch = (_url, init = {}) => new Promise((_resolve, reject) => {
+    const onAbort = () => reject(init.signal?.reason ?? new Error('aborted'));
+    if (init.signal?.aborted) onAbort();
+    else init.signal?.addEventListener('abort', onAbort, { once: true });
+  });
+  await assert.rejects(
+    () => nativeGarminLogin(
+      { email: 'a@b.com', password: 'pw' },
+      { fetchImpl: hangingFetch, getConsumer: async () => CONSUMER, timeoutMs: 30 }
+    ),
+    /timed out after 30ms/
   );
 }
 

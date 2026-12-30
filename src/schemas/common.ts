@@ -39,8 +39,13 @@ export const CollectionInputSchema = z.object({
   response_format: ResponseFormatSchema
 }).strict();
 
+const SafeResourceIdStringSchema = z.string()
+  .min(1)
+  .max(128)
+  .regex(/^(?!\.+$)(?!.*\.\.)[A-Za-z0-9._-]+$/, "Garmin resource id must not contain path separators, traversal segments, whitespace, or query characters.");
+
 export const IdInputSchema = z.object({
-  id: z.union([z.string().min(1), z.number().int().positive()]).describe("Garmin resource id."),
+  id: z.union([SafeResourceIdStringSchema, z.number().int().positive()]).describe("Garmin resource id."),
   privacy_mode: PrivacyModeSchema,
   explicit_user_intent: ExplicitPrivacyIntentSchema,
   response_format: ResponseFormatSchema
@@ -53,7 +58,7 @@ export const SimpleReadInputSchema = z.object({
 }).strict();
 
 export const ActivitySeriesInputSchema = z.object({
-  id: z.union([z.string().min(1), z.number().int().positive()]).describe("Garmin activity id."),
+  id: z.union([SafeResourceIdStringSchema, z.number().int().positive()]).describe("Garmin activity id."),
   metric: z.enum(SERIES_METRICS).default("heart_rate")
     .describe("Which sample stream to shape. GPS is never available here; use privacy_mode escalation on garmin_get_activity_details instead."),
   resolution_seconds: z.number().int().min(1).max(3600).default(SERIES_DEFAULT_RESOLUTION_SECONDS)

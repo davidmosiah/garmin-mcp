@@ -14,8 +14,7 @@ export function makeError(message: string): ToolResponse<{ error: string }> {
   const safeMessage = redactErrorMessage(message);
   return {
     isError: true,
-    content: [{ type: "text", text: `Error: ${safeMessage}` }],
-    structuredContent: { error: safeMessage }
+    content: [{ type: "text", text: `Error: ${safeMessage}` }]
   };
 }
 

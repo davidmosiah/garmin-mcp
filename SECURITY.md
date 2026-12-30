@@ -9,7 +9,7 @@ Treat these as secrets:
 - Garmin password and MFA codes
 - `di_token`, `di_refresh_token`, `jwt_web` and CSRF token values
 - raw Garmin Connect payloads with profile, location or GPS data
-- local SQLite cache if enabled
+- legacy local SQLite cache file if present from pre-0.8.0 (authenticated response caching is disabled since 0.8.0)
 
 ## Local storage
 

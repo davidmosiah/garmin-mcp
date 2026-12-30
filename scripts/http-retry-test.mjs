@@ -102,4 +102,44 @@ captured.length = 0;
   assert.match(retryLogs[0], /error=ECONNRESET/);
 }
 
+captured.length = 0;
+{
+  let calls = 0;
+  const hangingThenOk = (_url, init = {}) => {
+    calls += 1;
+    if (calls === 1) {
+      return new Promise((_resolve, reject) => {
+        const onAbort = () => reject(init.signal?.reason ?? new Error('aborted'));
+        if (init.signal?.aborted) onAbort();
+        else init.signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    return Promise.resolve(makeResponse(200));
+  };
+  const res = await fetchWithRetry(hangingThenOk, 'https://example.test/timeout', undefined, {
+    ...baseOpts,
+    timeoutMs: 25
+  });
+  assert.equal(res.status, 200);
+  assert.equal(calls, 2);
+  assert.ok(captured.some((m) => /timed out after 25ms/.test(m)));
+}
+
+captured.length = 0;
+{
+  let calls = 0;
+  const external = new AbortController();
+  external.abort(new Error('caller-cancelled'));
+  const fetchMock = async (_url, init = {}) => {
+    calls += 1;
+    if (init.signal?.aborted) throw init.signal.reason ?? new Error('aborted');
+    return makeResponse(200);
+  };
+  await assert.rejects(
+    () => fetchWithRetry(fetchMock, 'https://example.test/cancelled', { signal: external.signal }, baseOpts),
+    /caller-cancelled/
+  );
+  assert.equal(calls, 1, 'caller-aborted requests must not be retried');
+}
+
 console.log(JSON.stringify({ ok: true, suite: 'http-retry' }, null, 2));
