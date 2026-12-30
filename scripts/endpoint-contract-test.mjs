@@ -150,6 +150,24 @@ try {
   assert.equal(configuredDomain({GARMIN_DOMAIN: "cn"}), "garmin.cn");
   assert.equal(configuredDomain({GARMIN_IS_CN: "false"}, "garmin.cn"), "garmin.com");
 
+  // A cached name must never cross regions. An older profile request must
+  // never write names into a session that signed in while the request ran.
+  {
+    const path = join(dir, "profile-region.json");
+    const scoped = new GarminClient({ ...config, tokenPath: path });
+    writeFileSync(path, JSON.stringify({ domain: "garmin.cn", display_name: "foreign-fixture" }), {mode: 0o600});
+    await assert.rejects(() => scoped.getDisplayName(), /saved Garmin region/);
+    const second = JSON.stringify({ domain: config.domain, di_token: "second-fixture", display_name: "second" });
+    writeFileSync(path, JSON.stringify({ domain: config.domain, di_token: "first-fixture" }));
+    scoped.getProfile = async () => {
+      writeFileSync(path, second);
+      return { displayName: "first", fullName: "First Fixture" };
+    };
+    await assert.rejects(() => scoped.getDisplayName(), /session changed/);
+    assert.equal(readFileSync(path, "utf8"), second);
+    assert.equal(await scoped.getDisplayName(), "second");
+  }
+
   // Verify garmin.cn routes API, DI token refresh, and JWT web headers to *.garmin.cn.
   {
     const makeJwt = (exp) => {

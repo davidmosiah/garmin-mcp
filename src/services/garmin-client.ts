@@ -73,7 +73,10 @@ export class GarminClient {
 
   async getDisplayName(): Promise<string> {
     const tokens = await this.tokenStore.read();
+    if (tokens) requireTokenRegion(tokens, this.config.domain);
     if (tokens?.display_name) return tokens.display_name;
+    // Refresh first so a normal expiry does not invalidate the snapshot.
+    const snapshot = await this.getValidToken();
     const profile = await this.getProfile();
     const displayName = typeof profile.displayName === "string" && profile.displayName ? profile.displayName : undefined;
     if (!displayName) {
@@ -81,7 +84,15 @@ export class GarminClient {
     }
     await this.tokenStore.withLock(async () => {
       const latest = await this.tokenStore.read();
-      if (latest) await this.tokenStore.write({ ...latest, display_name: displayName, full_name: typeof profile.fullName === "string" ? profile.fullName : latest.full_name, updated_at: new Date().toISOString() });
+      if (!latest || latest.domain !== snapshot.domain || latest.created_at !== snapshot.created_at ||
+          latest.di_token !== snapshot.di_token || latest.di_refresh_token !== snapshot.di_refresh_token ||
+          latest.jwt_web !== snapshot.jwt_web || latest.csrf_token !== snapshot.csrf_token) {
+        throw new Error("The Garmin session changed during the profile request. Please retry.");
+      }
+      requireTokenRegion(latest, this.config.domain);
+      await this.tokenStore.write({ ...latest, display_name: displayName,
+        full_name: typeof profile.fullName === "string" ? profile.fullName : latest.full_name,
+        updated_at: new Date().toISOString() });
     });
     return displayName;
   }
